@@ -1,6 +1,9 @@
-use std::fmt::{Debug, Display};
+use std::{
+    fmt::{Debug, Display},
+    rc::Rc,
+};
 
-use crate::action::{CAction, Interface};
+use crate::action::Interface;
 
 // TODO@Include: Is it possible to "include all file in the directory"? (like `mod *`)
 pub mod close_panes;
@@ -47,7 +50,12 @@ pub trait BuiltinFactory {
     fn names(&self) -> &[&str];
     fn description(&self) -> &str;
     fn interface(&self) -> Interface;
-    fn try_from(&self, action: &CAction) -> Result<std::boxed::Box<dyn BuiltinFull>, &str>;
+    // TODO: `try_from` or `from`, `build`?
+    fn build<'a>(
+        &self,
+        command: &'a str,
+        arguments: &'a [&'a str],
+    ) -> Result<Rc<dyn BuiltinFull>, &str>;
 }
 
 #[cfg(test)]
@@ -60,46 +68,42 @@ mod tests {
     // Not sure this is really useful…
     #[test]
     fn names_are_sorted_individually() {
-        for c in BUILTIN {
-            assert!(c.names().is_sorted())
-        }
+        BUILTIN.iter().for_each(|factory| {
+            assert!(factory
+                .names()
+                .iter()
+                .map(|name| dbg!(name.to_lowercase()))
+                .is_sorted());
+        });
     }
 
     #[test]
     fn names_are_uniques_over_all_components() {
         let mut m = HashSet::new();
-        for c in BUILTIN {
-            for n in c.names() {
-                assert!(m.insert(n));
-            }
-        }
+
+        BUILTIN
+            .iter()
+            .flat_map(|factory| factory.names())
+            .for_each(|name| {
+                dbg!(name);
+                assert!(m.insert(name));
+            });
     }
 
     #[test]
     fn all_name_no_arg_buildable_without_panic() {
         dbg!("In case of error, the last (factory, name) pair printed is the one we cannot build without argument (should return an error instead of panicing)");
 
-        // TODO@Readability: choose a form, here we test 3 time the same things with different iterator/loop style. Maybe change the other test too to reflect the choice.
-        for factory in BUILTIN {
-            for name in factory.names() {
-                dbg!(factory, name);
-                let _ = factory.try_from(&CAction::from(name.to_string()));
-            }
-        }
-
-        BUILTIN.iter().for_each(|factory| {
-            factory.names().iter().for_each(|name| {
-                dbg!(factory, name);
-                let _ = factory.try_from(&CAction::from(name.to_string()));
-            });
-        });
+        const EMPTY: &str = "";
 
         BUILTIN
             .iter()
             .flat_map(|factory| std::iter::repeat(factory).zip(factory.names()))
             .for_each(|(factory, name)| {
                 dbg!(factory, name);
-                let _ = factory.try_from(&CAction::from(name.to_string()));
+
+                let args = EMPTY.split_whitespace().collect();
+                let _ = factory.build(name, args);
             });
     }
 
@@ -109,12 +113,16 @@ mod tests {
             let b_index = u.int_in_range(0..=BUILTIN.len() - 1)?;
             let n_index = u.int_in_range(0..=BUILTIN[b_index].names().len() - 1)?;
 
-            let action = CAction::from(BUILTIN[b_index].names()[n_index].to_string() + " " + u.arbitrary()?);
+            // let action = CAction::from(BUILTIN[b_index].names()[n_index].to_string() + " " + u.arbitrary()?);
+            let command= BUILTIN[b_index].names()[n_index];
+            let arguments: &str = u.arbitrary()?;
+            let arguments = arguments.split_whitespace();
+            let arguments = Box::new(arguments);
 
-            dbg!(&action);
+            dbg!(command, &arguments);
 
             // Can result in error as long as it does not crash
-            let _ = BUILTIN[b_index].try_from(&action);
+            let _ = BUILTIN[b_index].build(command, arguments.collect());
 
             // No crash
             Ok(())

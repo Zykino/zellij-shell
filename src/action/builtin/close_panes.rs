@@ -1,13 +1,10 @@
-use std::fmt::Display;
+use std::{fmt::Display, rc::Rc};
 
 use crate::{action::Interface, ui::colors};
 
 use zellij_tile::shim;
 
-use crate::action::{
-    builtin::{Builtin, BuiltinFactory, BuiltinFull, Pickers},
-    CAction,
-};
+use crate::action::builtin::{Builtin, BuiltinFactory, BuiltinFull, Pickers};
 
 // TODO@Errors: Do not use `&str`
 const TRY_FROM_ERR_VALUE: &str =
@@ -19,10 +16,28 @@ enum PaneType {
     Terminal(u32),
 }
 
+impl<'a> TryFrom<&'a str> for PaneType {
+    // TODO@Errors: return correct errors instead of `&str`
+    type Error = &'static str;
+
+    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+        match value.split_once('_').ok_or(TRY_FROM_ERR_VALUE)? {
+            ("terminal", val) => Ok(PaneType::Terminal(
+                val.parse::<u32>().map_err(|_| TRY_FROM_ERR_VALUE)?,
+            )),
+            ("plugin", val) => Ok(PaneType::Plugin(
+                val.parse::<u32>().map_err(|_| TRY_FROM_ERR_VALUE)?,
+            )),
+            // TODO@Errors: return correct errors instead of `&str`
+            _ => Err(TRY_FROM_ERR_VALUE),
+        }
+    }
+}
+
 // TODO@Minimize: transform this to manage all close actions at once?
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosePanes {
-    pub id: Vec<PaneType>,
+    id: Vec<PaneType>,
 }
 
 impl ClosePanes {
@@ -30,9 +45,9 @@ impl ClosePanes {
         Self { id: vec![] }
     }
 
-    pub fn new(pane: PaneType) -> Self {
-        ClosePanes { id: vec![pane] }
-    }
+    // pub fn new(pane: PaneType) -> Self {
+    //     ClosePanes { id: vec![pane] }
+    // }
 
     pub fn new_terminal(id: u32) -> Self {
         ClosePanes {
@@ -49,12 +64,10 @@ impl ClosePanes {
 
 impl Builtin for ClosePanes {
     fn execute(&self) {
-        for pane in &self.id {
-            match pane {
-                PaneType::Terminal(id) => shim::close_terminal_pane(*id),
-                PaneType::Plugin(id) => shim::close_plugin_pane(*id),
-            }
-        }
+        self.id.iter().for_each(|pane| match pane {
+            PaneType::Terminal(id) => shim::close_terminal_pane(*id),
+            PaneType::Plugin(id) => shim::close_plugin_pane(*id),
+        });
     }
 
     fn pickers(&self) -> Vec<Pickers> {
@@ -62,28 +75,13 @@ impl Builtin for ClosePanes {
     }
 }
 
-impl TryFrom<&str> for ClosePanes {
-    // TODO@Errors: Use miette to explain where the issue come from?
+impl<'a> TryFrom<&'a [&'a str]> for ClosePanes {
     type Error = &'static str;
 
-    // TODO@Usability: Default to self? Find a way to easily expose own pane?
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn try_from(value: &'a [&'a str]) -> Result<Self, Self::Error> {
         let mut panes_type = vec![];
-        for spaced_values in value.split_whitespace() {
-            let data = spaced_values
-                .split_once('_')
-                // TODO@Errors: return correct errors instead of `&str`
-                .ok_or(TRY_FROM_ERR_VALUE)?;
-            match data.0 {
-                "terminal" => panes_type.push(PaneType::Terminal(
-                    data.1.parse::<u32>().map_err(|_| TRY_FROM_ERR_VALUE)?,
-                )),
-                "plugin" => panes_type.push(PaneType::Plugin(
-                    data.1.parse::<u32>().map_err(|_| TRY_FROM_ERR_VALUE)?,
-                )),
-                // TODO@Errors: return correct errors instead of `&str`
-                _ => return Err(TRY_FROM_ERR_VALUE),
-            };
+        for v in value {
+            panes_type.push(PaneType::try_from(*v)?);
         }
 
         Ok(ClosePanes { id: panes_type })
@@ -137,11 +135,12 @@ impl BuiltinFactory for ClosePanesFactory {
         Interface::All
     }
 
-    fn try_from(&self, action: &CAction) -> Result<std::boxed::Box<dyn BuiltinFull>, &str> {
-        // TODO@Minimize: check `action.command` to create the correct action
-        Ok(Box::new(ClosePanes::try_from(
-            action.arguments().ok_or(TRY_FROM_ERR_VALUE)?,
-        )?))
+    fn build<'a>(
+        &self,
+        _command: &'a str,
+        arguments: &'a [&'a str],
+    ) -> Result<Rc<dyn BuiltinFull>, &str> {
+        Ok(Rc::new(ClosePanes::try_from(arguments)?))
     }
 }
 
@@ -150,15 +149,17 @@ mod tests {
     use super::*;
     use crate::action::builtin;
 
-    // TODO@Test: Choose to either parse from string (with intermediary struct) or directly the `try_from` from this component
     #[test]
-    fn parse() {
-        let ca = CAction::from(String::from("ClosePanes terminal_1"));
-
+    fn parse_factory() {
         assert_eq!(
             format!(
                 "{:?}",
-                builtin::BuiltinFactory::try_from(&ClosePanesFactory, &ca).unwrap()
+                builtin::BuiltinFactory::build(
+                    &ClosePanesFactory,
+                    "ClosePanes",
+                    vec!["terminal_1"]
+                )
+                .unwrap()
             ),
             format!(
                 "{:?}",
@@ -169,7 +170,31 @@ mod tests {
         );
 
         assert_eq!(
-            ClosePanes::try_from("plugin_2"),
+            format!(
+                "{:?}",
+                builtin::BuiltinFactory::build(&ClosePanesFactory, "ClosePanes", vec!["plugin_1"])
+                    .unwrap()
+            ),
+            format!(
+                "{:?}",
+                (ClosePanes {
+                    id: vec![PaneType::Plugin(1)]
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn parse_object() {
+        assert_eq!(
+            ClosePanes::try_from(vec!["Terminal_2"]),
+            Ok(ClosePanes {
+                id: vec![PaneType::Terminal(2)]
+            })
+        );
+
+        assert_eq!(
+            ClosePanes::try_from(vec!["plugin_2"]),
             Ok(ClosePanes {
                 id: vec![PaneType::Plugin(2)]
             })
@@ -179,13 +204,14 @@ mod tests {
     #[test]
     fn multiple_parse() {
         assert_eq!(
-            ClosePanes::try_from("terminal_1 plugin_2"),
+            ClosePanes::try_from(vec!["terminal_1", "plugin_2"]),
             Ok(ClosePanes {
                 id: vec![PaneType::Terminal(1), PaneType::Plugin(2)]
             })
         );
+
         assert_eq!(
-            ClosePanes::try_from("plugin_3 terminal_4 terminal_5"),
+            ClosePanes::try_from(vec!["plugin_3", "terminal_4", "terminal_5"]),
             Ok(ClosePanes {
                 id: vec![
                     PaneType::Plugin(3),
@@ -199,7 +225,7 @@ mod tests {
     #[test]
     fn multidigit_id() {
         assert_eq!(
-            ClosePanes::try_from("terminal_42 plugin_1337"),
+            ClosePanes::try_from(vec!["terminal_42", "plugin_1337"]),
             Ok(ClosePanes {
                 id: vec![PaneType::Terminal(42), PaneType::Plugin(1337),]
             })
@@ -208,13 +234,17 @@ mod tests {
 
     #[test]
     fn fail_parse_pane_type() {
-        // assert_eq!(ClosePanes::try_from(""), Err(""));
-        assert_eq!(ClosePanes::try_from("plop_1"), Err(TRY_FROM_ERR_VALUE));
+        assert_eq!(
+            ClosePanes::try_from(vec!["plop_1"]),
+            Err(TRY_FROM_ERR_VALUE)
+        );
     }
 
     #[test]
     fn fail_parse_id() {
-        // assert_eq!(ClosePanes::try_from(""), Err(""));
-        assert_eq!(ClosePanes::try_from("plugin_Plop"), Err(TRY_FROM_ERR_VALUE));
+        assert_eq!(
+            ClosePanes::try_from(vec!["plugin_Plop"]),
+            Err(TRY_FROM_ERR_VALUE)
+        );
     }
 }

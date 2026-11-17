@@ -1,4 +1,4 @@
-use action::{CAction, Interface};
+use action::{Interface, Prompt};
 
 use strum::EnumMessage;
 use zellij_shell::action;
@@ -29,17 +29,17 @@ struct ZellijState {
 }
 
 #[derive(Debug, Default)]
-struct State {
-    action: CAction,
+struct State<'a> {
+    prompt: Prompt<'a>,
     should_open_floating: bool,
     search_filter: EnvironmentFrom,
     display: DisplaySize,
     zellij_state: ZellijState,
 }
 
-register_plugin!(State);
+register_plugin!(State<'static>);
 
-impl ZellijPlugin for State {
+impl ZellijPlugin for State<'_> {
     fn load(&mut self, _configuration: BTreeMap<String, String>) {
         request_permission(&[
             PermissionType::ChangeApplicationState,
@@ -148,18 +148,17 @@ impl ZellijPlugin for State {
     fn render(&mut self, rows: usize, cols: usize) {
         self.change_size(rows, cols);
         // let a = take(&mut self.action);
-        let r = self.action.raw().to_owned();
+        let r = self.prompt.raw().to_owned();
 
-        match self.action.build_action() {
-            Ok(b) => print!("{:?}", b),
+        match self.prompt.get_builtin() {
+            Some(b) => print!("{}", b),
             // TODO@Visuals: Use `Text` to format the error message
-            // TODO@Errors: This string construction feels strange here: we know which message we are about to get
-            Err(e) => print!("ERR: `{r}` {e}"),
+            None => print!("ERR: `{r}` is not a valid command"),
         }
     }
 }
 
-impl State {
+impl State<'_> {
     fn handle_key(&mut self, key: KeyWithModifier) {
         match key {
             // KeyWithModifier {
@@ -174,11 +173,11 @@ impl State {
                 bare_key: BareKey::Enter,
                 key_modifiers: _,
             } => {
-                let a = take(&mut self.action);
-                match a.build_action() {
-                    Ok(b) => zellij_shell::execute_action(b),
+                let a = take(&mut self.prompt);
+                match a.get_builtin() {
+                    Some(b) => zellij_shell::execute_action(b),
 
-                    Err(_) => todo!(),
+                    None => todo!(),
                 }
             } // start_action(None),
             // Key::BackTab => self.open_search_result_in_terminal(),
@@ -331,18 +330,27 @@ impl State {
         let interface = Interface::Pane; // TODO: receive from parameter?
 
         // TODO: use modifiers?
-        match key.bare_key {
+        let new_raw = match key.bare_key {
             BareKey::Char(character) => {
-                self.action.push(character, &interface);
+                // self.prompt.push(character, &interface);
+                let p = self.prompt.raw();
+                p.to_owned().push(character);
+                p
             }
             BareKey::Backspace => {
-                self.action.pop(&interface);
-                if self.action.len() == 0 {
-                    // self.clear_state();
-                }
+                // self.prompt.pop(&interface);
+                // if self.prompt.len() == 0 {
+                //     // self.clear_state();
+                // }
+                let p = self.prompt.raw();
+                p.to_owned().pop();
+                p
             }
-            _ => {}
+            _ => "",
         }
+        .to_owned();
+
+        self.prompt = Prompt::from(&new_raw);
     }
 
     // fn start_action(&mut self, override_action: Option<ActionList>) {

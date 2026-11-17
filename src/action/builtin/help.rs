@@ -1,13 +1,12 @@
-use std::fmt::Display;
+use std::{fmt::Display, rc::Rc};
 
 use zellij_tile::shim::{self, NestedListItem};
 
 use crate::action::{
-    self,
     builtin::{
         self, usable_in_all, Builtin, BuiltinFactory, BuiltinFactoryFull, BuiltinFull, BUILTIN,
     },
-    CAction, Interface,
+    Interface,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -194,19 +193,13 @@ impl BuiltinFactory for HelpFactory {
         Interface::All
     }
 
-    fn try_from(&self, action: &CAction) -> Result<std::boxed::Box<dyn BuiltinFull>, &str> {
-        let h = match action
-            .command()
-            .expect("The command should be set when calling `try_from` (Help)")
-            .to_lowercase()
-            .as_str()
-        {
-            "?" | "h" | "help" => match action
-                .arguments()
-                .unwrap_or_default()
-                .to_lowercase()
-                .as_str()
-            {
+    fn build<'a>(
+        &self,
+        command: &'a str,
+        arguments: &'a [&'a str],
+    ) -> Result<Rc<dyn BuiltinFull>, &str> {
+        let h = match command.to_lowercase().as_str() {
+            "?" | "h" | "help" => match arguments[0] {
                 "pane" => Help {
                     interface: Interface::Pane,
                 },
@@ -236,6 +229,6 @@ impl BuiltinFactory for HelpFactory {
             ),
         };
 
-        Ok(Box::new(h))
+        Ok(Rc::new(h))
     }
 }

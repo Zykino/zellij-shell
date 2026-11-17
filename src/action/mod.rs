@@ -1,6 +1,6 @@
 pub mod builtin;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use strum::{EnumMessage, EnumProperty, IntoEnumIterator};
 use strum_macros::{EnumIter, EnumMessage, EnumProperty};
@@ -9,9 +9,6 @@ use strum_macros::{EnumIter, EnumMessage, EnumProperty};
 use zellij_tile::prelude::{CommandToRun, FileToOpen};
 
 use crate::action::builtin::{BuiltinFactoryFull, BuiltinFull};
-
-// TODO@Errors: Do not use `&str`
-const INVALID_ACTION_ERR_VALUE: &str = "is not a valid command";
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Selection {
@@ -413,37 +410,60 @@ pub enum Interface {
 
 // TODO@Minimize: Is this intermediary struct useful?
 // TODO@Simplify: Maybe make ParsedAction store `&str`?
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct ParsedAction {
-    command: String,
-    arguments: String,
+#[derive(Debug, Clone)]
+struct ParsedAction<'a> {
+    // arguments: String,
+    // arguments: &'a [&'a str],
+    arguments: Vec<&'a str>,
+
+    builtin_factory_id: usize,
+    // builtin: &'a dyn BuiltinFull,
+    builtin: Rc<dyn BuiltinFull>,
 }
 
 /// ParsedAction cannot fail but if we don't have a value, we return `Err(())` as if `Option::None`
-impl From<String> for ParsedAction {
-    fn from(value: String) -> Self {
-        match value.split_once(char::is_whitespace) {
-            Some(p) => ParsedAction {
-                command: String::from(p.0),
-                arguments: String::from(p.1),
-            },
-            None => ParsedAction {
-                command: value,
-                arguments: String::from(""),
-            },
+// impl<'a> TryFrom<(&'a str, &'a [&'a str])> for ParsedAction<'a> {
+impl<'a> TryFrom<(&'a str, Vec<&'a str>)> for ParsedAction<'a> {
+    type Error = ();
+
+    // fn try_from((command, arguments): (&'a str, &'a [&'a str])) -> Result<Self, Self::Error> {
+    fn try_from((command, arguments): (&'a str, Vec<&'a str>)) -> Result<Self, Self::Error> {
+        if let Some((builtin_factory_id, builtin_factory)) = find_builtin(command) {
+            let builtin = builtin_factory.build(command, &arguments[..]).unwrap();
+            Ok(ParsedAction {
+                arguments,
+                builtin_factory_id,
+                builtin,
+            })
+        } else {
+            Err(())
         }
+
+        // todo!();
+
+        // Ok(match value.split_once(char::is_whitespace) {
+        //     Some(p) => ParsedAction {
+        //         command: String::from(p.0),
+        //         arguments: String::from(p.1),
+        //     },
+        //     None => ParsedAction {
+        //         command: value,
+        //         arguments: String::from(""),
+        //     },
+        // })
     }
 }
 
 /// Yeah I know, 2 time the same data once raw, once "parsed". But I don't want to try my hand at self referential structs in rust.
 #[derive(Debug, Default)]
-pub struct CAction {
-    raw: String,
-    builtin_factory: Option<&'static dyn BuiltinFactoryFull>,
-    parsed: Option<ParsedAction>,
+pub struct Prompt<'a> {
+    raw: &'a str,
+
+    command: &'a str, // TODO@Optimisation: Use `&str`?
+    parsed: Option<ParsedAction<'a>>,
 }
 
-impl CAction {
+impl Prompt<'_> {
     pub fn raw(&self) -> &str {
         &self.raw
     }
@@ -451,12 +471,13 @@ impl CAction {
     pub fn command(&self) -> Option<&str> {
         // TODO@Readability: can the match be removed?
         match self.parsed {
-            Some(ref p) => Some(&p.command),
+            // Some(ref p) => Some(&p.command),
+            Some(_) => Some(&self.command),
             None => None,
         }
     }
 
-    fn arguments(&self) -> Option<&str> {
+    fn arguments(&self) -> Option<&[&str]> {
         // TODO@Readability: can the match be removed?
         match self.parsed {
             Some(ref p) => Some(&p.arguments),
@@ -465,27 +486,27 @@ impl CAction {
     }
 
     // Emulate a `String`
-    pub fn push(&mut self, charactere: char, interface: &Interface) {
-        self.raw.push(charactere);
+    // pub fn push(&mut self, character: char, interface: &Interface) {
+    //     self.raw += character;
 
-        // TODO@Cache: Cache value and only re-compute builtin to use if the command change. Maybe still pass args dynamically
-        *self = Self::from(self.raw.clone())
-    }
+    //     // TODO@Cache: Cache value and only re-compute builtin to use if the command change. Maybe still pass args dynamically
+    //     *self = Self::from(self.raw.clone())
+    // }
 
-    pub fn pop(&mut self, interface: &Interface) -> Option<char> {
-        let res = self.raw.pop();
+    // pub fn pop(&mut self, interface: &Interface) -> Option<char> {
+    //     let res = self.raw.pop();
 
-        // TODO@Cache: Cache value and only re-compute builtin to use if the command change. Maybe still pass args dynamically
-        *self = Self::from(self.raw.clone());
+    //     // TODO@Cache: Cache value and only re-compute builtin to use if the command change. Maybe still pass args dynamically
+    //     *self = Self::from(self.raw.clone());
 
-        res
-    }
+    //     res
+    // }
 
-    #[inline]
-    pub fn clear(&mut self) {
-        self.raw.clear();
-        self.parsed = None;
-    }
+    // #[inline]
+    // pub fn clear(&mut self) {
+    //     self.raw.clear();
+    //     self.parsed = None;
+    // }
 
     #[inline]
     #[must_use]
@@ -500,39 +521,48 @@ impl CAction {
     }
 
     // TODO@Correctness: take ownership of self no?
-    pub fn build_action<'a>(&self) -> Result<Box<dyn BuiltinFull>, &'a str> {
-        dbg!(self.builtin_factory);
-        match self.builtin_factory {
-            Some(factory) => factory.try_from(self),
-            None => Err(INVALID_ACTION_ERR_VALUE),
+    pub fn get_builtin(&self) -> Option<Rc<dyn BuiltinFull>> {
+        dbg!(&self.parsed);
+        Some(self.parsed.clone()?.builtin.clone())
+    }
+}
+
+// TODO@Parser: Keep quoted args as one token
+fn parse_prompt_line(line: &str) -> Option<(&str, impl Iterator<Item = &str>)> {
+    let mut prompt = line.split_whitespace();
+    let cmd = prompt.next().unwrap();
+    Some((cmd, prompt))
+}
+
+impl<'a> From<&'a String> for Prompt<'a> {
+    fn from(value: &'a String) -> Self {
+        if let Some((command, arguments)) = parse_prompt_line(value) {
+            // cli_tokens.split_first() {
+            let parsed = ParsedAction::try_from((command, arguments.collect())).unwrap();
+
+            Prompt {
+                raw: value,
+
+                command: command,
+                // builtin_factory_id: find_builtin(&parsed),
+                parsed: Some(parsed),
+            }
+        } else {
+            panic!()
         }
     }
 }
 
-impl From<String> for CAction {
-    fn from(value: String) -> Self {
-        let parsed = ParsedAction::from(value.clone());
-        CAction {
-            raw: value,
-            builtin_factory: find_builtin(&parsed),
-            parsed: Some(parsed),
-        }
-    }
-}
-
-fn find_builtin(parsed: &ParsedAction) -> Option<&'static dyn BuiltinFactoryFull> {
+fn find_builtin(command: &str) -> Option<(usize, &'static dyn BuiltinFactoryFull)> {
     // TODO@Parser: Parse (at least split at first white element)
-
-    let command = parsed.command.to_lowercase();
-
-    for action in builtin::BUILTIN {
+    for (i, action) in builtin::BUILTIN.iter().enumerate() {
         if action
             .names()
             .iter()
             .find(|s| s.to_lowercase().as_str() == command)
             .is_some()
         {
-            return Some(*action);
+            return Some((i, *action));
         }
     }
 
@@ -706,9 +736,9 @@ mod test {
 
     #[test]
     fn factory_to_concrete_type() {
-        let cmd = CAction::from(String::from("h"));
+        let cmd = Prompt::from(String::from("h"));
         assert_eq!(
-            format!("{:?}", cmd.build_action().unwrap()),
+            format!("{:?}", cmd.get_builtin().unwrap()),
             format!(
                 "{:?}",
                 help::Help {
