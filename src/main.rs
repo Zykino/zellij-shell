@@ -1,6 +1,5 @@
 use action::{Interface, Prompt};
 
-use strum::EnumMessage;
 use zellij_shell::action;
 use zellij_tile::prelude::*;
 

@@ -1,6 +1,3 @@
-use std::fmt::{Display, Formatter};
-use strum::{EnumMessage, EnumProperty};
-
 #[cfg(not(test))]
 use zellij_tile::prelude::{ui_components::*, CommandToRun, FileToOpen, Palette};
 

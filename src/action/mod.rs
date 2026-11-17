@@ -1,9 +1,6 @@
 pub mod builtin;
 
-use std::{path::PathBuf, rc::Rc};
-
-use strum::{EnumMessage, EnumProperty, IntoEnumIterator};
-use strum_macros::{EnumIter, EnumMessage, EnumProperty};
+use std::rc::Rc;
 
 #[cfg(not(test))]
 use zellij_tile::prelude::{CommandToRun, FileToOpen};
