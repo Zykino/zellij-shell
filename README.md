@@ -13,17 +13,17 @@ More about Zellij plugins: [Zellij Documentation][docs]
 
 ## Inside Zellij
 
-You can load the `./plugin-dev-workspace.kdl` file as a Zellij layout to get a terminal development environment:
+You can load the `./plugin-dev-workspace.zellij.kdl` file as a Zellij layout to get a terminal development environment:
 
 Either when starting Zellij:
 ```
-zellij --layout ./plugin-dev-workspace.kdl
+zellij --layout ./plugin-dev-workspace.zellij.kdl
 ```
 *Note that in this case there's a small bug where the plugin is opened twice, it can be remedied by closing the oldest instance or loading with the new-tab action as secified below - this will be addressed in the near future*
 
 Or from a running Zellij session:
 ```bash
-zellij action new-tab --layout ./plugin-dev-workspace.kdl
+zellij action new-tab --layout ./plugin-dev-workspace.zellij.kdl
 ```
 
 ## Otherwise
